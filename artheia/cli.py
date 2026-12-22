@@ -1033,6 +1033,18 @@ def check_addresses(art_file: str, catalog: str | None) -> None:
     except DuplicateTipcAddress as e:
         click.secho(f"error: {e}", fg="red", err=True)
         sys.exit(1)
+    # The addresses above are per node TYPE. Two prototypes of one type listen on
+    # the same address unless the launch gives them different ones (--tipc).
+    for comp in ng.get("compositions", []):
+        by_node: dict[str, list[str]] = {}
+        for p in comp["prototypes"]:
+            by_node.setdefault(p["node"], []).append(p["name"])
+        for node, names in sorted(by_node.items()):
+            if len(names) > 1:
+                click.secho(
+                    f"warning: composition {comp['name']}: prototypes "
+                    f"{', '.join(names)} of node {node} share one TIPC address",
+                    fg="yellow", err=True)
     n = len(ng.get("nodes", []))
     click.secho(
         f"check-addresses: OK — {n} node(s), all TIPC addresses distinct",

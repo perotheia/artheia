@@ -120,9 +120,17 @@ def _port_kind(port):
 
 
 def _resolve_port(proto, port_name: str):
-    for p in getattr(proto.type, "ports", []) or []:
-        if p.name == port_name:
-            return p
+    # Runs before model/inherit.py fills in inherited ports: a node without
+    # ports of its own has its base's.
+    node, seen = proto.type, set()
+    while node is not None and id(node) not in seen:
+        seen.add(id(node))
+        for p in getattr(node, "ports", []) or []:
+            if p.name == port_name:
+                return p
+        if getattr(node, "ports", None):
+            return None
+        node = getattr(node, "base", None)
     return None
 
 
@@ -136,46 +144,55 @@ def _validate_connections(model):
         # resolve correctly.
         _, connects = flatten_composition(comp)
         for el in connects:
-            src_port = _resolve_port(el.source.proto, el.source.port)
-            tgt_port = _resolve_port(el.target.proto, el.target.port)
+            _validate_connect(f"composition {comp.name}", el)
+    # A cluster's connects (between processes) follow the same rules.
+    for cluster in _iter(model, "ClusterDecl"):
+        for el in cluster.elements or []:
+            if el.__class__.__name__ == "ClusterConnect":
+                _validate_connect(f"cluster {cluster.name}", el)
 
-            if src_port is None:
-                raise TextXSemanticError(
-                    f"composition {comp.name}: prototype "
-                    f"'{el.source.proto.name}' has no port '{el.source.port}'",
-                )
-            if tgt_port is None:
-                raise TextXSemanticError(
-                    f"composition {comp.name}: prototype "
-                    f"'{el.target.proto.name}' has no port '{el.target.port}'",
-                )
 
-            src_dir, src_family = _port_kind(src_port)
-            tgt_dir, tgt_family = _port_kind(tgt_port)
+def _validate_connect(where: str, el) -> None:
+    src_port = _resolve_port(el.source.proto, el.source.port)
+    tgt_port = _resolve_port(el.target.proto, el.target.port)
 
-            if src_family != tgt_family:
-                raise TextXSemanticError(
-                    f"composition {comp.name}: connect "
-                    f"{el.source.proto.name}.{el.source.port} -> "
-                    f"{el.target.proto.name}.{el.target.port} mixes "
-                    f"senderReceiver and clientServer ports",
-                )
+    if src_port is None:
+        raise TextXSemanticError(
+            f"{where}: prototype "
+            f"'{el.source.proto.name}' has no port '{el.source.port}'",
+        )
+    if tgt_port is None:
+        raise TextXSemanticError(
+            f"{where}: prototype "
+            f"'{el.target.proto.name}' has no port '{el.target.port}'",
+        )
 
-            if src_dir == tgt_dir:
-                raise TextXSemanticError(
-                    f"composition {comp.name}: connect "
-                    f"{el.source.proto.name}.{el.source.port} -> "
-                    f"{el.target.proto.name}.{el.target.port}: both ports are "
-                    f"'{src_dir}' (need one provider and one requirer)",
-                )
+    src_dir, src_family = _port_kind(src_port)
+    tgt_dir, tgt_family = _port_kind(tgt_port)
 
-            if src_port.iface is not tgt_port.iface:
-                raise TextXSemanticError(
-                    f"composition {comp.name}: connect "
-                    f"{el.source.proto.name}.{el.source.port} -> "
-                    f"{el.target.proto.name}.{el.target.port}: interface "
-                    f"mismatch ({src_port.iface.name} vs {tgt_port.iface.name})",
-                )
+    if src_family != tgt_family:
+        raise TextXSemanticError(
+            f"{where}: connect "
+            f"{el.source.proto.name}.{el.source.port} -> "
+            f"{el.target.proto.name}.{el.target.port} mixes "
+            f"senderReceiver and clientServer ports",
+        )
+
+    if src_dir == tgt_dir:
+        raise TextXSemanticError(
+            f"{where}: connect "
+            f"{el.source.proto.name}.{el.source.port} -> "
+            f"{el.target.proto.name}.{el.target.port}: both ports are "
+            f"'{src_dir}' (need one provider and one requirer)",
+        )
+
+    if src_port.iface is not tgt_port.iface:
+        raise TextXSemanticError(
+            f"{where}: connect "
+            f"{el.source.proto.name}.{el.source.port} -> "
+            f"{el.target.proto.name}.{el.target.port}: interface "
+            f"mismatch ({src_port.iface.name} vs {tgt_port.iface.name})",
+        )
 
 
 # ---- composition refs ------------------------------------------------------

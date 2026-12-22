@@ -1222,12 +1222,33 @@ def _build_model_view(art_path: Path,
     # `nodes[].signals` dict keyed by node name; we attach each
     # node's slice to its _NodeView so the template can emit a
     # constexpr destinations table.
-    from .netgraph import build_netgraph
-    ng = build_netgraph(model)
-    ng_by_name = {n["name"]: n for n in ng.get("nodes", [])}
+    # Keyed by node type, imported nodes included: a connect may join nodes
+    # that are declared in other packages.
+    from .netgraph import build_netgraph, _signals_by_node
+    build_netgraph(model)   # refuses a duplicate TIPC address
+    signals = _signals_by_node(model)
+    import sys as _sys
     for nv in nodes:
-        ng_entry = ng_by_name.get(nv.name, {})
-        for msg, info in (ng_entry.get("signals") or {}).items():
+        entries = signals.get(nv.name) or {}
+        peers = sorted({d["node"] for i in entries.values()
+                        if i["direction"] == "out" for d in i["destinations"]})
+        if nv.imported and peers:
+            print(f"artheia: WARNING — {nv.name} is linked from its package's "
+                  f"library ({nv.pkg_lib_label}), so its connects to "
+                  f"{', '.join(peers)} give no generated route; its handlers "
+                  f"must address the peer themselves.", file=_sys.stderr)
+        by_req: dict[str, set] = {}
+        for port in nv.ports:
+            if port.kind == "server":
+                for op in port.ops:
+                    by_req.setdefault(op.req_msg, set()).add(op.name)
+        for req, ops in sorted(by_req.items()):
+            if len(ops) > 1:
+                print(f"artheia: WARNING — {nv.name}: operations "
+                      f"{', '.join(sorted(ops))} share the request type {req}; "
+                      f"one handler gets them all and cannot tell them apart.",
+                      file=_sys.stderr)
+        for msg, info in entries.items():
             dests = [
                 _SignalDest(
                     node=d["node"],
