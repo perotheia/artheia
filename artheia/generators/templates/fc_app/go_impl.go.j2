@@ -1,0 +1,68 @@
+// Yours: artheia gen-go writes this file once.
+
+package impl
+
+import (
+{%- if node.runnable %}
+	"context"
+{%- endif %}
+{%- if v.casts or v.sends %}
+	"errors"
+{%- endif %}
+
+	"{{ lib }}"
+
+{{ v.impl_imports }})
+
+// {{ camel }} holds the state of {{ node.name }}. Its methods run one at a time: no lock needed.
+type {{ camel }} struct {
+	n *lib.{{ camel }}
+}
+
+// New{{ camel }} is called by main before the node starts.
+func New{{ camel }}(n *lib.{{ camel }}) *{{ camel }} { return &{{ camel }}{n: n} }
+
+// Init runs in the node before its first message.
+func (s *{{ camel }}) Init() error {
+{%- if v.casts or v.sends %}
+	// The groups this node takes part in. Delete a line when the peers send through a
+	// connection (a theia.Ref) instead: that keeps the order between message types.
+	return errors.Join(
+{%- for d in v.casts %}
+		s.n.Join{{ d.msg }}(),
+{%- endfor %}
+{%- for d in v.sends %}
+		s.n.Watch{{ d.msg }}(),
+{%- endfor %}
+	)
+{%- else %}
+	return nil
+{%- endif %}
+}
+{%- for d in v.casts %}
+
+func (s *{{ camel }}) On{{ d.msg }}(m {{ d.type }}) {
+	// TODO
+}
+{%- endfor %}
+{%- for o in v.calls %}
+
+func (s *{{ camel }}) Handle{{ o.op }}(req {{ o.req }}) ({{ o.rep }}, error) {
+	// TODO
+	return &{{ o.rep[1:] }}{}, nil
+}
+{%- endfor %}
+{%- if v.config %}
+
+func (s *{{ camel }}) OnConfigUpdated(m {{ v.config }}) {
+	// TODO: proto.Unmarshal(m.Config, &…{{ node.config }}); m.Changed names the fields.
+}
+{%- endif %}
+{%- if node.runnable %}
+
+func (s *{{ camel }}) Run(ctx context.Context) error {
+	// TODO
+	<-ctx.Done()
+	return nil
+}
+{%- endif %}

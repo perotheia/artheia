@@ -1445,6 +1445,57 @@ def gen_fc_lib(art_file: str, out_dir: str | None, proto_out: str | None,
     _echo_gen_results(results)
 
 
+@main.command(
+    "gen-go",
+    help="Generate a Go process per composition of an .art, on Theia's Go runtime "
+    "(github.com/perotheia/theia/go): lib + impl (written once) + main, and the Go "
+    "messages. Needs a go.mod above <out>, the Go toolchain and protoc. Same wire as "
+    "gen-fc: Go and C++ nodes mix freely.")
+@click.argument("art_file", type=click.Path(exists=True, dir_okay=False))
+@click.option("--out", "out_dir", default="apps", type=click.Path(file_okay=False),
+              help="Parent of the per-composition directories (default: apps).")
+@click.option("--proto-out", "proto_out", default="proto", type=click.Path(file_okay=False),
+              help="Where the generated .proto lands (default: proto).")
+@click.option("--composition", default=None,
+              help="Only this composition: the others may be C++ (gen-fc --composition).")
+@click.option("--force", is_flag=True, default=False,
+              help="Overwrite the write-once impl files.")
+def gen_go(art_file: str, out_dir: str, proto_out: str, composition: str | None,
+           force: bool) -> None:
+    from .generators.go_app import generate_go
+    try:
+        results = generate_go(art_file, out_dir, proto_out=proto_out,
+                              composition=composition, force=force)
+    except ValueError as e:
+        click.secho(f"error: {e}", fg="red", err=True)
+        sys.exit(2)
+    _echo_gen_results(results)
+    _warn_cross_fc_address_collision(art_file)
+
+
+@main.command(
+    "gen-go-msgs",
+    help="Generate only the Go message packages of .proto files (paths relative to "
+    "--proto-root). For the runtime module itself and for hand-written protos.")
+@click.argument("protos", nargs=-1, required=True)
+@click.option("--proto-root", required=True, type=click.Path(exists=True, file_okay=False))
+@click.option("--out", "out_dir", required=True, type=click.Path(file_okay=False))
+@click.option("--import-base", required=True, help="Go import path of --out.")
+@click.option("--bazel/--no-bazel", default=True, help="Write BUILD.bazel files too.")
+def gen_go_msgs(protos: tuple[str, ...], proto_root: str, out_dir: str, import_base: str,
+                bazel: bool) -> None:
+    from .generators.go_app import generate_message_builds, generate_messages
+    try:
+        wrote = generate_messages(Path(proto_root), protos, Path(out_dir), import_base)
+        if bazel:
+            wrote += generate_message_builds(protos, Path(out_dir))
+        for path in wrote:
+            click.echo(f"  wrote:      {path}")
+    except ValueError as e:
+        click.secho(f"error: {e}", fg="red", err=True)
+        sys.exit(2)
+
+
 def _warn_cross_fc_address_collision(art_file: str | None) -> None:
     """Best-effort cross-FC TIPC collision warning after gen-app. Walks up from
     the .art to find the workspace root (the dir holding system/services/
