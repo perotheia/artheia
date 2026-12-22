@@ -327,3 +327,40 @@ def test_transition_rule_rejects_event_and_timeout_both():
 def test_transition_rule_rejects_neither():
     with pytest.raises(ValueError):
         TransitionRule(target=TransitionTarget(state="X"))
+
+
+def test_gen_fc_emits_the_timeout_dispatch(tmp_path):
+    """`timeout → X` must reach the C++: gen-fc used to drop every one of them (a
+    Jinja `set` inside a loop does not outlive it), so an armed state timeout fired
+    into the base class's keep_state."""
+    from artheia.generators.fc_app import generate_fc
+
+    src = tmp_path / "package.art"
+    src.write_text(
+        """
+        package p
+        message Boot { }
+        message D { uint32 n }
+        node atomic N {
+            tipc type=0xD0010001 instance=0
+            statem {
+                states [OFF, STARTING, FAILED]
+                initial OFF
+                data D
+                on OFF:
+                    event Boot → STARTING after 3s
+                on STARTING:
+                    timeout → FAILED
+                on FAILED:
+                    timeout → halt
+            }
+        }
+        """
+    )
+    generate_fc(str(src), str(tmp_path / "out"))
+    header = (tmp_path / "out" / "lib" / "N.hh").read_text()
+    body = header.split("StateTimeoutMsg<NState>& /*e*/", 1)
+    assert len(body) == 2, "no handle_event for StateTimeoutMsg"
+    assert "case NState::STARTING:" in body[1]
+    assert "NState::FAILED)" in body[1]
+    assert "halt<NState>()" in body[1]

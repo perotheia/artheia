@@ -280,13 +280,14 @@ public:
 {% endfor %}
 
 {# ---- timeout dispatch ---- #}
-{%- set has_timeout = false -%}
+{#- a namespace: a plain `set` inside a for loop is lost when the loop ends -#}
+{%- set timeouts = namespace(any=false) -%}
 {%- for blk in n.statem.blocks -%}
 {%- for rule in blk.rules -%}
-{%- if rule.is_timeout -%}{%- set has_timeout = true -%}{%- endif -%}
+{%- if rule.is_timeout -%}{%- set timeouts.any = true -%}{%- endif -%}
 {%- endfor -%}
 {%- endfor %}
-{% if has_timeout %}
+{% if timeouts.any %}
     // State-timeout dispatch — fires when a state's `after <ms>`
     // arms a TimerService timeout and the timer matures.
     ::theia::runtime::EventResult<{{ n.name }}State> handle_event(
