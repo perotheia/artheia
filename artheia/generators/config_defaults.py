@@ -15,10 +15,15 @@ Output shape (keyed by PROTOTYPE name == the per store key / kNodeName):
           "config_type": "MyConfig",
           "digest": "cfg_…",                 # the v* digest to tag the seed with
           "values": { "step": 1, "max_value": 100, "wrap": false,
-                      "label": "my_node", "hysteresis": 3 }
+                      "label": "my_node", "hysteresis": 3 },
+          "encoded": "0801106422076d795f6e6f64652803"   # the same, as proto wire (hex)
         }
       }
     }
+
+`encoded` is what a device needs: it stores these bytes as they are (ucm, for a
+Configuration Package) and has no codec for other nodes' messages. "" is a valid
+value: a message whose fields are all at their proto3 zeros.
 
 Only fields with a declared default appear in `values`; an all-undeclared config
 contributes an empty `values` (the node still boots at proto3 zeros for those —
@@ -29,9 +34,63 @@ defaults + digest are computed identically (single source of truth).
 from __future__ import annotations
 
 import json
+import struct
 from pathlib import Path
 
 from .config_schema import _field_shape, _digest, _compositions
+
+
+def _varint(n: int) -> bytes:
+    out = bytearray()
+    n &= (1 << 64) - 1          # negative int32/int64: 64-bit two's complement
+    while n > 0x7F:
+        out.append((n & 0x7F) | 0x80)
+        n >>= 7
+    out.append(n)
+    return bytes(out)
+
+
+_FIXED = {"float": (5, "<f"), "fixed32": (5, "<I"), "sfixed32": (5, "<i"),
+          "double": (1, "<d"), "fixed64": (1, "<Q"), "sfixed64": (1, "<q")}
+_VARINT = ("int32", "int64", "uint32", "uint64")
+
+
+def encode_defaults(msg) -> bytes:
+    """Proto3 wire bytes of a message whose fields hold their declared defaults.
+    Tags are positional, `reserved` slots included, as in the generated .proto."""
+    from artheia.generators.proto import real_fields
+
+    real = {id(f) for f in real_fields(msg)}
+    shape = {f["name"]: f for f in _field_shape(msg)}
+    out = b""
+    for tag, f in enumerate(msg.fields, start=1):
+        if id(f) not in real or "default" not in shape[f.name]:
+            continue
+        kind, val = shape[f.name]["type"], shape[f.name]["default"]
+        where = f"{msg.name}.{f.name}"
+        if shape[f.name]["repeated"]:
+            raise ValueError(f"{where}: a repeated field cannot have a default")
+        enum = getattr(f.type, "ref", None)
+        if enum is not None and enum.__class__.__name__ == "EnumDecl":
+            numbers = {v.name: v.number for v in enum.values}
+            if val not in numbers and val not in numbers.values():
+                raise ValueError(f"{where}: {val!r} is not a value of {enum.name}")
+            kind, val = "int32", numbers.get(val, val)
+        if kind in ("string", "bytes"):
+            raw = str(val).encode()
+            wire, data = 2, _varint(len(raw)) + raw
+        elif kind in _FIXED:
+            wire, fmt = _FIXED[kind]
+            data = struct.pack(fmt, val)
+        elif kind == "bool" or kind in _VARINT:
+            wire, data = 0, _varint(int(val))
+        elif kind in ("sint32", "sint64"):
+            wire, data = 0, _varint((val << 1) ^ (val >> 63))
+        else:
+            raise ValueError(f"{where}: no default possible for type {kind}")
+        if val not in (0, "", False):       # proto3 leaves zero values out
+            out += _varint(tag << 3 | wire) + data
+    return out
 
 
 def build_config_defaults(model) -> dict:
@@ -76,6 +135,7 @@ def build_config_defaults(model) -> dict:
                 "proto_type": flat,
                 "digest": _digest(cfg_name, fields),
                 "values": values,
+                "encoded": encode_defaults(cfg).hex(),
             }
     return {"package": model.name or "", "configs": configs}
 

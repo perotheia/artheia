@@ -135,3 +135,47 @@ def test_unwrap_literal_strips_grammar_wrappers():
     assert unwrap_literal(args_param.default) == "-c /etc/iceoryx/roudi_config.toml"
     # None-safe.
     assert unwrap_literal(None) is None
+
+
+def test_encoded_defaults_are_the_messages_wire_bytes(tmp_path):
+    """The bytes a device stores must be what protobuf itself produces, with the
+    tags of the generated .proto (a reserved slot takes one)."""
+    import shutil
+    import subprocess
+    import sys
+
+    import pytest
+    from artheia.generators.config_defaults import encode_defaults
+    from artheia.generators.proto_package import generate_proto_package
+
+    if not shutil.which("protoc"):
+        pytest.skip("no protoc")
+    m = parse_string(textwrap.dedent("""
+        package test.enc
+        enum Mode { M_OFF = 0  M_AUTO = 3 }
+        message Wide {
+            uint32 step = 300
+            reserved uint32 gone
+            int32  neg = -2
+            bool   on = true
+            bool   off = false
+            string label = "grüße"
+            float  gain = 1.5
+            double fine = 0.25
+            Mode   mode = M_AUTO
+            uint32 plain
+        }
+    """))
+    msg = [e for e in m.elements if e.__class__.__name__ == "MessageDecl"][0]
+    proto = tmp_path / "enc.proto"
+    generate_proto_package(m, proto)
+    subprocess.run(["protoc", f"-I{tmp_path}", "--decode=test_enc.Wide", str(proto)],
+                   input=encode_defaults(msg), check=True, capture_output=True)
+    text = subprocess.run(["protoc", f"-I{tmp_path}", "--decode=test_enc.Wide", str(proto)],
+                          input=encode_defaults(msg), check=True, capture_output=True).stdout
+    again = subprocess.run(["protoc", f"-I{tmp_path}", "--encode=test_enc.Wide", str(proto)],
+                           input=text, check=True, capture_output=True).stdout
+    assert again == encode_defaults(msg)
+    for want in (b"step: 300", b"neg: -2", b"on: true", b"gain: 1.5", b"fine: 0.25", b"M_AUTO"):
+        assert want in text
+    assert b"off" not in text and b"plain" not in text
