@@ -275,6 +275,9 @@ int main(int argc, char** argv) {
     }  // end if ({{ n.snake }}_enabled) — PASS 1 (mux wiring)
 {% endfor %}
 {% if model.nodes | selectattr("reporting") | list %}
+    // A second process at an address that is served: end here, before any node runs. The
+    // supervisor does not restart this exit code.
+    if (config_mux.address_taken()) return ::theia::runtime::kExitAddressTaken;
     // The mux is now WIRED for every node (bind_node + register_* + pg_attach)
     // but no node thread runs yet. Start pumping BEFORE any node.start() so a
     // node's init()/1 can issue blocking pg_join / pg_watch / supervisor CALLs

@@ -134,31 +134,6 @@ int main(int argc, char** argv) {
 {%- if not n.runnable and not n.prebuilt %}
     {{ n.snake }}.set_tipc_instance({{ n.snake }}_inst);
 {%- endif %}
-{%- if n.statem is not none %}
-    {{ n.snake }}.start_statem(timers);
-{%- else %}
-    {{ n.snake }}.start();
-{%- endif %}
-{%- if n.statem is not none %}
-    {
-        char _tipc[96];
-        std::snprintf(_tipc, sizeof(_tipc),
-                      "up — TIPC type=0x%x instance=%u; statem initial={{ n.statem.initial }}",
-                      {{ n.snake }}_type, {{ n.snake }}_inst);
-        {{ n.snake }}.log().info(_tipc);
-    }
-{%- else %}
-    {
-        char _tipc[64];
-        std::snprintf(_tipc, sizeof(_tipc), "up — TIPC type=0x%x instance=%u",
-                      {{ n.snake }}_type, {{ n.snake }}_inst);
-        {{ n.snake }}.log().info(_tipc);
-    }
-{%- endif %}
-    // Per-node CPU affinity + scheduler from $THEIA_NODE_CFG (supervisor sets it
-    // from the rig's NodeToCPUMapping). No-op when unset; soft-fails on EPERM.
-    ::theia::runtime::apply_node_affinity({{ n.snake }}.native_handle(),
-        "{{ n.snake }}", std::getenv("THEIA_NODE_CFG"));
 {% if n.reporting and not n.runnable %}
     if (auto* {{ n.snake }}_cfg = config_mux.bind_node(
             {{ n.snake }}, {{ n.snake }}_type,
@@ -199,6 +174,40 @@ int main(int argc, char** argv) {
         {{ n.snake }}.log().warn("config service bind failed; live log-level "
                                  "push + signal inject disabled");
     }
+{% endif %}
+{% endfor %}
+{% if model.nodes | selectattr("reporting") | list %}
+    // A second process at an address that is served: end here, before any node runs. The
+    // supervisor does not restart this exit code.
+    if (config_mux.address_taken()) return ::theia::runtime::kExitAddressTaken;
+{% endif %}
+{% for n in model.instances %}
+{% if n.statem is not none %}
+    {{ n.snake }}.start_statem(timers);
+{%- else %}
+    {{ n.snake }}.start();
+{%- endif %}
+{%- if n.statem is not none %}
+    {
+        char _tipc[96];
+        std::snprintf(_tipc, sizeof(_tipc),
+                      "up — TIPC type=0x%x instance=%u; statem initial={{ n.statem.initial }}",
+                      {{ n.snake }}_type, {{ n.snake }}_inst);
+        {{ n.snake }}.log().info(_tipc);
+    }
+{%- else %}
+    {
+        char _tipc[64];
+        std::snprintf(_tipc, sizeof(_tipc), "up — TIPC type=0x%x instance=%u",
+                      {{ n.snake }}_type, {{ n.snake }}_inst);
+        {{ n.snake }}.log().info(_tipc);
+    }
+{%- endif %}
+    // Per-node CPU affinity + scheduler from $THEIA_NODE_CFG (supervisor sets it
+    // from the rig's NodeToCPUMapping). No-op when unset; soft-fails on EPERM.
+    ::theia::runtime::apply_node_affinity({{ n.snake }}.native_handle(),
+        "{{ n.snake }}", std::getenv("THEIA_NODE_CFG"));
+{% if n.reporting and not n.runnable %}
     // Liveness beat to the supervisor watchdog (#PHM). A reporting node must
     // beat or the watchdog SIGTERMs it after K missed deadlines. One publisher
     // per node, own timer thread (1s default = the supervisor's check cadence).

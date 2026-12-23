@@ -126,6 +126,9 @@ int main(int argc, char** argv) {
     }
     {% endif -%}
     {% endfor %}
+    // A second process at an address that is served: end here, before any node runs. The
+    // supervisor does not restart this exit code.
+    if (config_mux.address_taken()) return ::theia::runtime::kExitAddressTaken;
     // The mux is wired for every node but no node thread runs yet. Pump BEFORE
     // any node.start() so a blocking pg_join/pg_watch in init() gets its reply.
     config_mux.start();
