@@ -2026,6 +2026,7 @@ def serialize_manifest_cmd(
             "cpu_affinity": sorted(p.cpu_affinity),
             "scheduling": p.scheduling, "priority": p.priority,
             "mem_limit_bytes": p.mem_limit_bytes,
+            "memory_max_bytes": p.memory_max_bytes,
             "machine": on_machine if on_machine is not None else p.machine,
             "depends_on": sorted(p.depends_on),
             # Static data resources baked into this FC's deb (LUTs, tables).
@@ -2135,6 +2136,8 @@ def serialize_manifest_cmd(
         }
         if p.mem_limit_bytes:
             w["mem_limit_bytes"] = p.mem_limit_bytes
+        if p.memory_max_bytes:
+            w["memory_max_bytes"] = p.memory_max_bytes
         # run_on_start (default true → omitted). A process whose PROCESS_NODES
         # meta carries run_on_start=false is DEFINED in the tree but not booted by
         # the supervisor (a HW-dependent FC opted out for this deploy — e.g. nm on

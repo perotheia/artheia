@@ -75,7 +75,8 @@ class ProcessLayer(Identifiable):
     cpu_affinity: object = field(default_factory=empty_set)           # core ids (ints)
     scheduling: ConfigField = field(default_factory=lambda: Default("OTHER"))
     priority: ConfigField = field(default_factory=lambda: Default(0))
-    mem_limit_bytes: ConfigField = field(default_factory=lambda: Default(None))
+    mem_limit_bytes: ConfigField = field(default_factory=lambda: Default(None))   # address space (RLIMIT_AS)
+    memory_max_bytes: ConfigField = field(default_factory=lambda: Default(None))  # real memory (control group)
     # Placement. `machine` (scalar) is the common 1:1 case — a process runs on
     # ONE machine. `machines` (a set, union-merged under the monoid like
     # fg_states) is the RELATIONAL case — the SAME logical process fanned onto
@@ -128,6 +129,7 @@ class ProcessTarget:
     scheduling: str
     priority: int
     mem_limit_bytes: object
+    memory_max_bytes: object
     machine: str
     machines: frozenset
     depends_on: frozenset

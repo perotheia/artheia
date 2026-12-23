@@ -830,8 +830,9 @@ def test_noconflate_port_omits_conflate_flag():
     assert "/*conflate=*/true" not in main_cc
 
 
-def test_serialize_manifest_emits_on_limit(tmp_path, monkeypatch):
-    """A group says what happens at its restart limit; the default is not written."""
+def test_serialize_manifest_emits_on_limit_and_memory(tmp_path, monkeypatch):
+    """A group says what happens at its restart limit, a process how much memory it may use; a
+    default is not written."""
     import sys
 
     from artheia.cli import serialize_manifest_cmd
@@ -851,6 +852,7 @@ def test_serialize_manifest_emits_on_limit(tmp_path, monkeypatch):
         "                     function_group=Explicit('services'),\n"
         "                     machine=Explicit('central')),\n"
         "        ProcessLayer(name='com', executable=Explicit('//x:com'),\n"
+        "                     memory_max_bytes=Explicit(64 * 1024 * 1024),\n"
         "                     start_cmd=Explicit('bin/com'),\n"
         "                     function_group=Explicit('services'),\n"
         "                     machine=Explicit('central')),\n"
@@ -879,3 +881,5 @@ def test_serialize_manifest_emits_on_limit(tmp_path, monkeypatch):
 
     a, b = execu["children"]
     assert b["on_limit"] == "stop_group" and "on_limit" not in a and "on_limit" not in execu
+    assert b["children"][0]["memory_max_bytes"] == 64 * 1024 * 1024
+    assert "memory_max_bytes" not in a["children"][0]
