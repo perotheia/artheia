@@ -554,7 +554,7 @@ def _imported_package_proto_deps(model, proto_out) -> list[str]:
         if not imp_pkg:
             continue
         pkg_dir = _import_dir(entry, entry_pkg, imp_pkg)
-        if pkg_dir is None:
+        if pkg_dir is None or not _has_messages(pkg_dir):
             continue
         # The proto lives in the IMPORTED package's OWN repo, under its
         # <proto-out>/<FQN-path> (gen-app --kind package keys the proto subpath off
@@ -574,6 +574,19 @@ def _imported_package_proto_deps(model, proto_out) -> list[str]:
         short = imp_pkg.split(".")[-1]
         deps["%s//%s/%s:%s_proto" % (repo, proto_top, sub, short)] = None
     return sorted(deps)
+
+
+def _has_messages(pkg_dir: Path) -> bool:
+    """False for a package that only has nodes, say of a peer to connect to: no proto then."""
+    from ..model import parse_file
+    from ..model.scope import _PKG_FILE_PRIORITY
+    from .proto_package import no_arg_op_request_names
+    art = next((pkg_dir / f for f in _PKG_FILE_PRIORITY if (pkg_dir / f).is_file()), None)
+    if art is None:
+        return True
+    model = parse_file(str(art))
+    return bool(no_arg_op_request_names(model)) or any(
+        e.__class__.__name__ in ("MessageDecl", "EnumDecl") for e in model.elements)
 
 
 def _write_imported_protos(model, proto_out: Path, results: dict, _seen=None) -> None:
@@ -610,6 +623,8 @@ def _write_imported_protos(model, proto_out: Path, results: dict, _seen=None) ->
             continue
         imported = parse_file(str(art))
         _write_imported_protos(imported, proto_out, results, seen)
+        if not _has_messages(pkg_dir):
+            continue
         proto = proto_out.joinpath(*pkg.split("."), f"{leaf}.proto")
         before = proto.read_text() if proto.is_file() else ""
         generate_package_proto(_rel_to_cwd(art), proto_out)
@@ -630,7 +645,7 @@ def _rel_to_cwd(p: Path) -> Path:
         return p
 
 
-def _imported_package_impl_deps(model) -> list[str]:
+def _imported_package_impl_deps(model, composition: Optional[str] = None) -> list[str]:
     """Bazel deps for the impl libs of PACKAGES this composition imports nodes
     from (the ROS-package assembly: a composition links a package's prebuilt impl
     rather than regenerating its handlers). For every prototype in every
@@ -641,7 +656,10 @@ def _imported_package_impl_deps(model) -> list[str]:
     The node's source .art file IS its bazel package (packages/<name>/package.art
     → //packages/<name>). Derived from the resolved cross-ref, so it works
     regardless of import spelling; returns [] when no cross-package node is used
-    (the ordinary single-package FC)."""
+    (the ordinary single-package FC).
+
+    With *composition*, only of its own prototypes: a node that another composition names,
+    for its address in a `connect`, is a peer and no part of this program."""
     from textx import get_model
     from pathlib import Path as _P
 
@@ -659,7 +677,7 @@ def _imported_package_impl_deps(model) -> list[str]:
     self_real = _P(self_file).resolve() if self_file else None
     deps: dict[str, None] = {}
     for el in model.elements:
-        if el.__class__.__name__ != "CompositionDecl":
+        if el.__class__.__name__ != "CompositionDecl" or composition not in (None, el.name):
             continue
         for proto in getattr(el, "elements", []):
             node = getattr(proto, "type", None)
@@ -1664,7 +1682,7 @@ def generate_fc(
     # assembly): the composition executable links each imported package's prebuilt
     # impl lib, keyed OFF the .art import. Empty for an ordinary single-package FC.
     _parsed = parse_file(str(art_path))
-    imported_pkg_deps = _imported_package_impl_deps(_parsed)
+    imported_pkg_deps = _imported_package_impl_deps(_parsed, composition)
     # Proto libs of imported packages — a package/composition that imports another
     # package's messages (a transport decoding a consumer package's type) must link that
     # package's proto too. Derived from the .art imports; the proto lives at

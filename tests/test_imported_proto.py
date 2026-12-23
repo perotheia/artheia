@@ -111,3 +111,22 @@ def test_a_package_of_another_repository_is_named_and_not_written(tmp_path, monk
     out = _gen(ws, monkeypatch)
     assert "system.shared belongs to other" in out
     assert not (ws / "proto/system/shared").exists() and not (other / "proto").exists()
+
+
+def test_a_node_to_connect_to_is_a_peer_and_not_linked(tmp_path, monkeypatch):
+    peer = """package system.peer
+import system.shared.*
+node atomic P { tipc type=0xD0500009 instance=0 reporting = true ports { server d provides Door } }
+"""
+    mine = MINE.replace("import system.shared.*", "import system.shared.*\nimport system.peer.*") + """
+composition Wiring { prototype M me  prototype P p  connect me.door to p.d }
+composition Both { prototype M m2  prototype P p2 }
+"""
+    ws = _ws(tmp_path / "ws", base=BASE, shared=SHARED, peer=peer, mine=mine)
+    _gen(ws, monkeypatch, "gen-fc", "--composition", "App")
+    builds = "".join(b.read_text() for b in (ws / "apps").rglob("BUILD.bazel"))
+    assert "peer" not in builds and not (ws / "proto/system/peer").exists()
+    assert "0xd0500009u, 0u" in (ws / "apps/App/lib/M_netgraph.hh").read_text().lower()
+    # One of the program's own prototypes is linked, as before.
+    _gen(ws, monkeypatch, "gen-fc", "--composition", "Both")
+    assert "peer_impl" in (ws / "apps/Both/main/BUILD.bazel").read_text()
