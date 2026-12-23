@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, Optional
 
-from artheia.gen_server.probe.codec import Codec
+from artheia.gen_server.probe.codec import Codec, jsonable
 from artheia.gen_server.probe.context import ArtheiaContext
 from artheia.gen_server.probe.pg import PgProbe
 
@@ -66,10 +66,6 @@ class TraceRec:
         observer's receive time, supplied by the caller). `dst` is omitted when
         empty (the producer doesn't populate a peer yet).
         """
-        def jsonable(x):
-            if isinstance(x, (bytes, bytearray)):
-                return x.hex()
-            return x
         content = None
         if self.content is not None:
             content = {k: jsonable(v) for k, v in self.content.items()}

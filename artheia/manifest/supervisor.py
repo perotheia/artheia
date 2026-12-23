@@ -50,6 +50,18 @@ class RestartStrategy(str, Enum):
     SIMPLE_ONE_FOR_ONE = "simple_one_for_one"
 
 
+class OnLimit(str, Enum):
+    """What happens when a group's children used up ``max_restarts`` in ``max_seconds``.
+
+    - ``escalate`` — the supervisor ends and the init system starts everything again.
+    - ``stop_group`` — the children of this group are left stopped ("given up"), every
+      other group runs on. Not for the root.
+    """
+
+    ESCALATE = "escalate"
+    STOP_GROUP = "stop_group"
+
+
 @identifiable_dataclass
 class SupervisorNode(Identifiable):
     """One supervisor declared in the manifest (an executor.py sidecar entry).
@@ -80,3 +92,4 @@ class SupervisorNode(Identifiable):
     children: list[str] = field(default_factory=list)
     tombstone_dir: str = ""
     machine: "str | None" = None
+    on_limit: OnLimit = OnLimit.ESCALATE

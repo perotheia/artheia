@@ -18,6 +18,20 @@ from pathlib import Path
 from artheia.generators.proto import _proto_package_name, package_subdir
 
 
+def jsonable(x):
+    """A value out of decode() as json.dumps takes it: a message inside the message becomes
+    a dict with all its fields, a repeated field a list, bytes hex."""
+    if isinstance(x, (bytes, bytearray)):
+        return x.hex()
+    if hasattr(x, "DESCRIPTOR"):
+        return {f.name: jsonable(getattr(x, f.name)) for f in x.DESCRIPTOR.fields}
+    if hasattr(x, "items"):
+        return {str(k): jsonable(v) for k, v in x.items()}
+    if hasattr(x, "__len__") and not isinstance(x, str):    # protobuf's lists have no __iter__
+        return [jsonable(v) for v in x]
+    return x
+
+
 class Codec:
     """Compiles + caches the _pb2 modules for the packages it's asked about.
 

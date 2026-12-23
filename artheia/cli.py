@@ -2088,6 +2088,7 @@ def serialize_manifest_cmd(
         }
 
     # Supervisor tree from the source module's sidecar (executor.py), if any.
+    from .manifest.supervisor import OnLimit
     supervisors = list(getattr(module, "SUPERVISORS", []) or [])
     sup_by_name = {s.name: s for s in supervisors}
 
@@ -2278,6 +2279,8 @@ def serialize_manifest_cmd(
             }
             if node.tombstone_dir:
                 d["tombstone_dir"] = node.tombstone_dir
+            if OnLimit(node.on_limit) is not OnLimit.ESCALATE:
+                d["on_limit"] = OnLimit(node.on_limit).value
             return d
 
         roots = [s for s in supervisors

@@ -828,3 +828,54 @@ def test_noconflate_port_omits_conflate_flag():
     main_cc = _gen_main(_NOCONFLATE_ART)
     assert "register_cast<Corridor>" in main_cc
     assert "/*conflate=*/true" not in main_cc
+
+
+def test_serialize_manifest_emits_on_limit(tmp_path, monkeypatch):
+    """A group says what happens at its restart limit; the default is not written."""
+    import sys
+
+    from artheia.cli import serialize_manifest_cmd
+    _serialize = serialize_manifest_cmd.callback
+
+    mod = tmp_path / "_lim_fixture.py"
+    mod.write_text(
+        "from artheia.manifest.algebra import Explicit\n"
+        "from artheia.manifest.deployment import (\n"
+        "    DeploymentLayer, ExecutionLayer, ProcessLayer,\n"
+        "    MachineSetLayer, MachineLayer,\n"
+        "    ApplicationSetLayer, ApplicationLayer)\n"
+        "RIG = DeploymentLayer(\n"
+        "    execution=ExecutionLayer(processes={\n"
+        "        ProcessLayer(name='nm', executable=Explicit('//x:nm'),\n"
+        "                     start_cmd=Explicit('bin/nm'),\n"
+        "                     function_group=Explicit('services'),\n"
+        "                     machine=Explicit('central')),\n"
+        "        ProcessLayer(name='com', executable=Explicit('//x:com'),\n"
+        "                     start_cmd=Explicit('bin/com'),\n"
+        "                     function_group=Explicit('services'),\n"
+        "                     machine=Explicit('central')),\n"
+        "    }),\n"
+        "    machines=MachineSetLayer(machines={\n"
+        "        MachineLayer(name='central', arch=Explicit('x86_64')),\n"
+        "    }),\n"
+        "    applications=ApplicationSetLayer(applications={\n"
+        "        ApplicationLayer(name='services', host_machine=Explicit('central'),\n"
+        "                         processes={'nm', 'com'}),\n"
+        "    }),\n"
+        ")\n"
+        # A supervisor tree listing both workers, so executor.json has leaves.
+        "from artheia.manifest.supervisor import SupervisorNode, RestartStrategy\n"
+        "SUPERVISORS = [SupervisorNode(name='root', children=['a_sup', 'b_sup']),\n"
+        "    SupervisorNode(name='a_sup', children=['nm']),\n"
+        "    SupervisorNode(name='b_sup', children=['com'], on_limit='stop_group')]\n"
+        "PROCESS_NODES = {'nm': {'run_on_start': False}, 'com': {}}\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    sys.modules.pop("_lim_fixture", None)
+    out = tmp_path / "out"
+    _serialize("_lim_fixture", "RIG", str(out), None, None, None, None)
+
+    execu = json.loads((out / "central" / "executor.json").read_text())
+
+    a, b = execu["children"]
+    assert b["on_limit"] == "stop_group" and "on_limit" not in a and "on_limit" not in execu
