@@ -70,7 +70,8 @@ def test_every_proto_that_the_build_names_is_there(tmp_path, monkeypatch, cmd):
             assert (ws / pkg / target).is_file()
     # What the shared package needs itself reaches the compiler too.
     mine = (ws / "proto/system/mine/BUILD.bazel").read_text()
-    assert "//proto/system/base:base.proto" in mine and "-I $$here_root" in mine
+    for f in ("base.proto", "base.options"):
+        assert f'"//proto/system/base:{f}": "system/base/{f}"' in mine
 
 
 def test_the_protos_compile_together(tmp_path, monkeypatch):
@@ -130,3 +131,20 @@ composition Both { prototype M m2  prototype P p2 }
     # One of the program's own prototypes is linked, as before.
     _gen(ws, monkeypatch, "gen-fc", "--composition", "Both")
     assert "peer_impl" in (ws / "apps/Both/main/BUILD.bazel").read_text()
+
+
+def test_the_package_of_an_imported_node_is_named_until_it_is_generated(tmp_path, monkeypatch):
+    peer = """package system.peer
+import system.shared.*
+node atomic P { tipc type=0xD0500009 instance=0 reporting = true ports { server d provides Door } }
+"""
+    mine = MINE.replace("import system.shared.*", "import system.shared.*\nimport system.peer.*") + """
+composition Both { prototype M m2  prototype P p2 }
+"""
+    ws = _ws(tmp_path / "ws", base=BASE, shared=SHARED, peer=peer, mine=mine)
+    want = "artheia gen-fc-lib system/peer/package.art"
+    assert want in _gen(ws, monkeypatch, "gen-fc", "--composition", "Both")
+    assert want not in _gen(ws, monkeypatch, "gen-fc", "--composition", "App")
+    r = CliRunner().invoke(main, ["gen-fc-lib", "system/peer/package.art"])
+    assert r.exit_code == 0, r.output
+    assert want not in _gen(ws, monkeypatch, "gen-fc", "--composition", "Both")
