@@ -1,0 +1,22 @@
+// The two hooks of {{ node.name }} as a loadable node. WRITE-ONCE, yours.
+//
+// Both run on the thread that opens and destroys the NodeLibrary, not on the node's own. `host`
+// is what the process gave to NodeLibrary::open(); it gets node_loaded()'s result from user().
+#pragma once
+
+// The id of what this library shares with the process beside Theia's runtime (its Qt, a common
+// library ...). The process compares it before it loads. Empty: nothing to compare.
+#define THEIA_CONSUMER_ID ""
+
+namespace {{ model.cxx_namespace }} {
+
+// The node has its address and has not started: no handler has run.
+inline void* node_loaded({{ node.name }}& /*node*/, void* host) {
+    return host;
+}
+
+// The node has stopped: no handler runs any more, and the node is still there.
+inline void node_unloading({{ node.name }}& /*node*/, void* /*user*/) {
+}
+
+}  // namespace {{ model.cxx_namespace }}

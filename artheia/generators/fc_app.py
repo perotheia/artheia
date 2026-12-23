@@ -1447,6 +1447,7 @@ def generate_fc(
     composition: Optional[str] = None,
     force: bool = False,
     package_mode: bool = False,
+    library: bool = False,
 ) -> dict[str, list[str]]:
     """Generate the FC scaffold for a single .art file.
 
@@ -1477,10 +1478,16 @@ def generate_fc(
                          composition.
     :param force:        Overwrite the impl slice (write-once after
                          first emit).
+    :param library:      Emit ``library/`` instead of ``main/``: the one node of
+                         ``composition`` as a shared library that a running
+                         process loads and unloads (runtime NodeLibrary.hh).
 
     Returns ``{status: [path,...]}`` for "wrote", "overwrote",
     "skipped-exists".
     """
+    if library and composition is None:
+        raise ValueError("--library makes one node loadable: name its composition "
+                         "with --composition")
     art_path = Path(art_path)
     out_dir = Path(out_dir)
 
@@ -1549,6 +1556,14 @@ def generate_fc(
     # './' and trailing '/' so 'platform/gateway' and 'services/sm' both
     # form a clean '//<prefix>/lib:<short>_lib' label.
     mv.bazel_pkg_prefix = str(out_dir).strip("./").rstrip("/")
+    if library:
+        plain = [n for n in mv.instances if not (n.runnable or n.prebuilt or n.imported)
+                 and n.statem is None]
+        if len(mv.instances) != 1 or len(plain) != 1:
+            raise ValueError(
+                f"--library: composition {composition} must have exactly one node, a "
+                f"`node atomic` without a statem, declared in this package; it has "
+                + (", ".join(n.name for n in mv.instances) or "none"))
     env = _env()
 
     results: dict[str, list[str]] = {
@@ -1620,6 +1635,11 @@ def generate_fc(
         "source_file": str(art_path),
         "proto_label": proto_label,
         "platform_repo": platform_repo,
+        # A library uses the runtime of the process that loads it: headers only.
+        "runtime_label": f"{platform_repo}//platform/runtime:"
+                         + ("node_library_headers" if library else "runtime"),
+        "library": library,
+        "library_name": composition,
         "imported_pkg_deps": imported_pkg_deps,
         "imported_proto_deps": imported_proto_deps,
     }
@@ -1742,7 +1762,16 @@ def generate_fc(
     # own. The COMPOSITION that imports the package owns the main.cc (it assembles
     # nodes from N packages into one process) and links the package's impl lib.
     # So skip the main slice entirely for a package.
-    if not package_mode:
+    if library:
+        node_ctx = {**ctx, "node": mv.instances[0]}
+        for name, tmpl, target, over in (
+                ("library.cc", "library.cc.j2", out_dir / "library", True),
+                ("BUILD.bazel", "BUILD.library.bazel.j2", out_dir / "library", True),
+                (f"{mv.instances[0].name}_library.hh", "library_hooks.hh.j2", impl_dir, force)):
+            p = target / name
+            results[_write(p, env.get_template(tmpl).render(**node_ctx),
+                            overwrite=over)].append(str(p))
+    elif not package_mode:
         main_dir = out_dir / "main"
         p = main_dir / "main.cc"
         results[_write(p, env.get_template(f"main{statem_suffix}.cc.j2").render(**ctx),

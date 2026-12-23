@@ -21,6 +21,9 @@ cc_library(
     includes a state file) — none of them emits a _state.hh. #}
 {%- for n in model.nodes if not n.statem and not n.prebuilt and not n.runnable and not n.imported %}
         "{{ n.name }}_state.hh",
+{%- if library %}
+        "{{ n.name }}_library.hh",
+{%- endif %}
 {%- endfor %}
     ],
     # The lib #includes these as "impl/<Node>_state.hh", so the include
@@ -29,12 +32,12 @@ cc_library(
     copts = ["-std=c++17", "-fPIC"],
 {%- if model.nodes | selectattr("requires_rds") | list %}
     deps = [
-        "{{ platform_repo }}//platform/runtime:runtime",
+        "{{ runtime_label }}",
         # requires_rds: the state holds the ara::rds StreamWriter/Reader handles.
         "{{ platform_repo }}//services/rds/transport:rds",
     ],
 {%- else %}
-    deps = ["{{ platform_repo }}//platform/runtime:runtime"],
+    deps = ["{{ runtime_label }}"],
 {%- endif %}
 )
 
@@ -50,6 +53,9 @@ cc_library(
         "-Wall",
         "-Wextra",
         "-fPIC",
+{%- if library %}
+        "-fno-gnu-unique",   # or the library stays in the process after its unload
+{%- endif %}
     ],
     deps = [
         "//{{ model.bazel_pkg_prefix }}/lib:{{ model.fc_short }}_lib",

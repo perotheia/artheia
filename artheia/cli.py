@@ -1390,14 +1390,17 @@ def _echo_gen_results(results: dict) -> None:
 @click.option("--composition", "composition", default=None,
               help="Emit ONE app for a SINGLE composition (per-process layout). "
               "Default: auto-iterate every composition the .art declares.")
+@click.option("--library", is_flag=True, default=False,
+              help="With --composition: its one node as a shared library that a "
+              "running process loads and unloads (library/ in place of main/).")
 def gen_fc(art_file: str, out_dir: str, proto_out: str | None, force: bool,
-           cxx_namespace: str | None, composition: str | None) -> None:
+           cxx_namespace: str | None, composition: str | None, library: bool) -> None:
     from .generators.fc_app import generate_fc
     proto_out = proto_out or None   # explicit --proto-out= skips proto emission
     try:
         results = generate_fc(art_file, out_dir, proto_out=proto_out,
                               cxx_namespace=cxx_namespace, composition=composition,
-                              force=force, package_mode=False)
+                              force=force, package_mode=False, library=library)
     except ValueError as e:
         click.secho(f"error: {e}", fg="red", err=True)
         sys.exit(2)

@@ -197,6 +197,9 @@ public:
         return pg_.members<T>();
     }
     template <typename T> void pg_leave() { pg_.leave<T>(); }
+{%- if library is defined and library %}
+    void pg_leave_all() { pg_.leave_all(); }   // the unload: the process lives on without this node
+{%- endif %}
     // Escape hatch for a node that is ITSELF the allocator (the supervisor): it
     // resolves the group type LOCALLY (engine registry) and nameseq-multicasts,
     // never TIPC-self-CALLing watch/resolve. Normal FCs use broadcast_*().

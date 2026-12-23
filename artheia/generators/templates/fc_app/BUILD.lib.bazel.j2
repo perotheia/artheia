@@ -29,9 +29,12 @@ cc_library(
         "-Wall",
         "-Wextra",
         "-fPIC",
+{%- if library %}
+        "-fno-gnu-unique",   # or the library stays in the process after its unload
+{%- endif %}
     ],
     deps = [
-        "{{ platform_repo }}//platform/runtime:runtime",
+        "{{ runtime_label }}",
         "{{ proto_label }}",
 {%- for dep in imported_proto_deps %}
         # imported package's proto (this package references its messages).
