@@ -293,7 +293,8 @@ class _NodeView:
 
     def unique_outbound_data(self) -> list[_DataEl]:
         """OUTBOUND message types this node sends — sender-port data
-        (cast) + client-port request types (call), deduplicated.
+        (cast) + client-port request and reply types (call), deduplicated by wire type:
+        two packages may each have a `StatusReq`.
 
         A sender/caller must also have a RemoteCodec<Msg> to ENCODE the
         message it puts on the wire (`cast(*this, msg, addr)` /
@@ -307,8 +308,8 @@ class _NodeView:
         for p in self.ports:
             if p.kind == "sender":
                 for d in p.data:
-                    if d.msg not in seen:
-                        seen.add(d.msg)
+                    if (d.proto_type or d.msg) not in seen:
+                        seen.add(d.proto_type or d.msg)
                         out.append(d)
             elif p.kind == "client":
                 for op in p.ops:
@@ -319,14 +320,14 @@ class _NodeView:
                     # (vucm's to_per → per's PerClientIf) references per's
                     # GetConfigReq etc.; without the include the codec decl
                     # names an undeclared struct (the vucm build break).
-                    if op.req_msg and op.req_msg not in seen:
-                        seen.add(op.req_msg)
+                    if op.req_msg and (op.req_proto or op.req_msg) not in seen:
+                        seen.add(op.req_proto or op.req_msg)
                         out.append(_DataEl(name=op.name, msg=op.req_msg,
                                            proto_type=op.req_proto,
                                            proto_subpath=op.req_subpath,
                                            proto_leaf=op.req_leaf))
-                    if op.rep_msg and op.rep_msg not in seen:
-                        seen.add(op.rep_msg)
+                    if op.rep_msg and (op.rep_proto or op.rep_msg) not in seen:
+                        seen.add(op.rep_proto or op.rep_msg)
                         out.append(_DataEl(name=op.name, msg=op.rep_msg,
                                            proto_type=op.rep_proto or "",
                                            proto_subpath=op.rep_subpath,

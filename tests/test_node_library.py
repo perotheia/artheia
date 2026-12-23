@@ -74,3 +74,22 @@ def test_refuses_what_cannot_be_loaded(tmp_path, monkeypatch):
         r = _gen(tmp_path, monkeypatch, *args)
         assert r.exit_code == 2 and why in r.output, (args, r.output)
     assert not (tmp_path / "apps").exists()
+
+
+def test_equal_names_from_two_packages(tmp_path, monkeypatch):
+    """Two services may each have a `Req`: a client of both needs both codecs."""
+    monkeypatch.chdir(tmp_path)
+    for pkg, tipc in (("far", ""), ("near", """import system.far.*
+node atomic C { tipc type=0xD0600002 instance=0  ports { client a requires If_near  client b requires If_far } }
+composition App { prototype C c }""")):
+        d = tmp_path / "system" / pkg
+        d.mkdir(parents=True)
+        imports, _, nodes = tipc.partition("\n")
+        (d / "package.art").write_text(
+            f"package system.{pkg}\n{imports}\nmessage Req {{ uint32 n }}\nmessage Rep {{ uint32 n }}\n"
+            f"interface clientServer If_{pkg} {{ operation Get_{pkg}(in q: Req) returns Rep }}\n{nodes}\n")
+    r = CliRunner().invoke(main, ["gen-fc", "system/near/package.art", "--composition", "App"])
+    assert r.exit_code == 0, r.output
+    text = next(tmp_path.rglob("near_codecs.hh")).read_text()
+    for t in ("near_Req", "near_Rep", "far_Req", "far_Rep"):
+        assert f"THEIA_DECLARE_REMOTE_CODEC(system_{t})" in text

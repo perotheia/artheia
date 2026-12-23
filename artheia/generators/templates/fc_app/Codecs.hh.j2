@@ -63,15 +63,6 @@ THEIA_DECLARE_REMOTE_CODEC({{ t }})
 {{ codec(op.rep_proto) }}
 {%- endif -%}
 {%- endfor -%}
-{%- if library is defined and library -%}
-{%- for p in n.ports if p.kind == "client" -%}
-{%- for op in p.ops -%}
-{%- for t in [op.req_proto, op.rep_proto] if t and t not in _codecs %}{{ _codecs.append(t) or "" }}
-{{ codec(t) }}
-{%- endfor -%}
-{%- endfor -%}
-{%- endfor -%}
-{%- endif -%}
 {%- for d in n.unique_receiver_data() + n.unique_outbound_data() + ([n.statem_data] if n.statem_data else []) -%}
 {%- if d.proto_type and not d.runtime_owned and d.proto_type not in _codecs %}{{ _codecs.append(d.proto_type) or "" }}
 {{ codec(d.proto_type) }}

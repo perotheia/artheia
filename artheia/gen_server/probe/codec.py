@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from artheia.generators.proto import _proto_package_name, package_subdir
@@ -55,7 +57,12 @@ class Codec:
         # imports across both roots (workspace first) so the probe keeps
         # working on such packages (env.sh exports THEIA_ROOT; without it
         # behavior is unchanged).
+        # $THEIA_PROTO_PATH (`:` between folders) names more: those of packages that came
+        # later, such as a plugin's proto/.
         self._roots = [self.proto_root]
+        for _d in os.environ.get("THEIA_PROTO_PATH", "").split(":"):
+            if _d and Path(_d) not in self._roots:
+                self._roots.append(Path(_d))
         _tr = os.environ.get("THEIA_ROOT")
         if _tr:
             _fp = Path(_tr) / "platform" / "proto"
@@ -68,6 +75,9 @@ class Codec:
         self._modules: dict[str, object] = {}
         # message class cache: flat type name 'system_app_MyMsg' -> class
         self._classes: dict[str, type] = {}
+        # flat proto package -> its files, relative to a root; see class_of()
+        self._index: dict[str, list[Path]] = {}
+        self._indexed_at = float("-inf")
 
     # ---- compilation ------------------------------------------------------
     def _ensure_package(self, art_package: str) -> object:
@@ -109,7 +119,12 @@ class Codec:
                 + ", ".join(str(Path(r) / c)
                             for c in candidates for r in self._roots)
             )
-        subdir = proto_rel.parent
+        module = self._load(proto_rel)
+        self._modules[flat_pkg] = module
+        return module
+
+    def _load(self, proto_rel: "Path") -> object:
+        """Compile the file (a path relative to a root) and import it."""
         # Read the proto from whichever root actually holds it (workspace or the
         # framework fallback), not blindly from proto_root.
         proto_abs = self._resolve_rel(proto_rel)
@@ -171,11 +186,9 @@ class Codec:
 
         # Import the target module by its package path (mirrors proto layout):
         # <subdir-as-module>.<leaf>_pb2
-        mod_path = ".".join(subdir.parts + (f"{leaf}_pb2",))
+        mod_path = ".".join(proto_rel.parent.parts + (f"{proto_rel.stem}_pb2",))
         import importlib as _il
-        module = _il.import_module(mod_path)
-        self._modules[flat_pkg] = module
-        return module
+        return _il.import_module(mod_path)
 
     def _resolve_rel(self, rel) -> "Path":
         """First include root containing `rel` (workspace first, then the
@@ -240,6 +253,43 @@ class Codec:
         cls = getattr(module, short)
         self._classes[proto_type] = cls
         return cls
+
+    def class_of(self, proto_type: str) -> "type | None":
+        """The message class for a type name as the wire has it, `system_my_radio_Station`,
+        or None. Such a name does not say where the package ends (a package name can have an
+        underscore itself), so this goes by the `package` lines of the .proto files. The
+        folders are read again, at most once a second, while a type is not found: its
+        package may have come since."""
+        if proto_type in self._classes:
+            return self._classes[proto_type]
+        for fresh in (False, True):
+            if fresh:
+                if time.monotonic() - self._indexed_at < 1.0:
+                    return None
+                self._read_index()
+            for pkg in sorted(self._index, key=len, reverse=True):
+                if not proto_type.startswith(pkg + "_"):
+                    continue
+                for rel in self._index[pkg]:
+                    cls = getattr(self._load(rel), proto_type[len(pkg) + 1:], None)
+                    if hasattr(cls, "DESCRIPTOR"):
+                        self._classes[proto_type] = cls
+                        return cls
+        return None
+
+    def _read_index(self) -> None:
+        self._indexed_at = time.monotonic()
+        self._index = {}
+        seen = set()
+        for root in self._roots:
+            for path in sorted(root.rglob("*.proto")):
+                rel = path.relative_to(root)
+                if rel in seen:         # the first root wins, as for imports
+                    continue
+                seen.add(rel)
+                m = re.search(r"^\s*package\s+([\w.]+)\s*;", path.read_text(errors="replace"), re.M)
+                if m:
+                    self._index.setdefault(m[1].replace(".", "_"), []).append(rel)
 
     # ---- encode / decode --------------------------------------------------
     def encode(self, art_package: str, proto_type: str, **fields) -> bytes:

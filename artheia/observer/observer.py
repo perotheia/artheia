@@ -227,30 +227,18 @@ class TraceObserver:
         (best-effort — a record we can't decode the body of still renders its
         envelope).
 
-        msg_type is `<flat_package>_<Message>`; we don't know a-priori where the
-        package ends, so try successively-shorter prefixes as the art package
-        (system.app.My? system.app → My? …) until _message_class resolves.
-        Results cache inside Codec, so the trial cost is paid once per type.
         """
         if not payload or not msg_type:
             return None
-        parts = msg_type.split("_")
-        # Try the longest package prefix first (most specific): for
-        # 'system_app_MyReply' try 'system.app.My'→fail, 'system.app'→ok.
-        for cut in range(len(parts) - 1, 0, -1):
-            art_package = ".".join(parts[:cut])
-            try:
-                cls = self.codec._message_class(art_package, msg_type)
-            except Exception:
-                continue
-            try:
-                inner = cls()
-                inner.ParseFromString(payload)
-                return {f.name: getattr(inner, f.name)
-                        for f in cls.DESCRIPTOR.fields}
-            except Exception:
+        try:
+            cls = self.codec.class_of(msg_type)
+            if cls is None:
                 return None
-        return None
+            inner = cls()
+            inner.ParseFromString(payload)
+            return {f.name: getattr(inner, f.name) for f in cls.DESCRIPTOR.fields}
+        except Exception:
+            return None
 
     # ---- record stream ----------------------------------------------------
     def records(self, timeout: float = 5.0) -> Iterator[TraceRec]:
