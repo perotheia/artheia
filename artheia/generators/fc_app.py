@@ -576,6 +576,60 @@ def _imported_package_proto_deps(model, proto_out) -> list[str]:
     return sorted(deps)
 
 
+def _write_imported_protos(model, proto_out: Path, results: dict, _seen=None) -> None:
+    """The .proto, .options and BUILD.bazel of every package this .art imports, and of those
+    that they import. Only of this workspace: a package of another repository generates its
+    own, and when it has not, a note says so."""
+    from ..model import parse_file
+    from ..model.scope import _PKG_FILE_PRIORITY, _import_dir
+    from . import proto_build
+    from .proto_package import generate_package_proto
+    self_file = getattr(model, "_tx_filename", None)
+    here = _ws_root_of(self_file) if self_file else None
+    if here is None:
+        return
+    seen = _seen if _seen is not None else {model.name}
+    for imp in getattr(model, "imports", []) or []:
+        pkg = (getattr(imp, "name", None) or str(imp)).removesuffix(".*")
+        if pkg in seen:
+            continue
+        seen.add(pkg)
+        pkg_dir = _import_dir(Path(self_file), model.name or "", pkg)
+        art = next((pkg_dir / f for f in _PKG_FILE_PRIORITY if (pkg_dir / f).is_file()), None)
+        root = _ws_root_of(art) if art else None
+        if root is None:
+            continue
+        leaf = pkg.split(".")[-1]
+        if root != here:
+            owner = _module_name_of(root)
+            rel = Path(proto_out.name, *pkg.split("."), f"{leaf}.proto")
+            if owner != "pero_theia" and not (root / rel).is_file():
+                results.setdefault("note", []).append(
+                    f"{pkg} belongs to {owner or root}: its messages are generated there "
+                    f"(artheia gen-fc-lib), and {root / rel} is not there yet")
+            continue
+        imported = parse_file(str(art))
+        _write_imported_protos(imported, proto_out, results, seen)
+        proto = proto_out.joinpath(*pkg.split("."), f"{leaf}.proto")
+        before = proto.read_text() if proto.is_file() else ""
+        generate_package_proto(_rel_to_cwd(art), proto_out)
+        # Its own gen-fc may name another of its files as the source: no change for that.
+        if [l for l in before.splitlines() if not l.startswith("// source:")] == \
+           [l for l in proto.read_text().splitlines() if not l.startswith("// source:")]:
+            proto.write_text(before)
+        results["wrote"].append(str(proto))
+        build = proto_build.write(proto, proto_out)
+        if build is not None:
+            results["wrote"].append(str(build))
+
+
+def _rel_to_cwd(p: Path) -> Path:
+    try:
+        return p.resolve().relative_to(Path.cwd().resolve())
+    except ValueError:
+        return p
+
+
 def _imported_package_impl_deps(model) -> list[str]:
     """Bazel deps for the impl libs of PACKAGES this composition imports nodes
     from (the ROS-package assembly: a composition links a package's prebuilt impl
@@ -1804,92 +1858,19 @@ def generate_fc(
         # Treat as "wrote" — gen-proto-package handles overwrite itself.
         results["wrote"].append(str(proto_path))
 
-        # PACKAGE MODE: a package owns its proto, so emit a SELF-CONTAINED proto
-        # BUILD.bazel (nanopb genrule + a <short>_proto cc_library) next to the
-        # .proto — the package lib deps on //<proto-out>/<subpath>:<short>_proto
-        # (set above). A framework FC folds into //platform/proto:platform_protos
-        # instead, so this is package-only.
-        if package_mode:
-            _leaf = mv.fc_short
-            # The include root must be the proto-out TOP (proto/), so the codec's
-            # `#include "system/<pkg>/<pkg>.pb.h"` (an FQN-path include) resolves.
-            # This BUILD sits at <proto-out>/<FQN-path>/, so climb the FQN depth
-            # (system/<pkg> → 2 → ../..), NOT the --out depth. Using
-            # bazel_pkg_prefix here gave `..` (root proto/system) → the FQN include
-            # missed by one segment and the build failed to find the .pb.h.
-            _depth = len(Path(mv.package_subpath).parts)   # FQN path → proto-out top
-            _up = "/".join([".."] * _depth) if _depth else "."
-            # IMPORT PLUMBING (idempotence: derived from the emitted proto, not
-            # hand-patched — hand patches were clobbered by every regen; see
-            # theia docs/tasks/BACKLOG/artheia-package-proto-imports.md). A
-            # platform.msgs embed (e.g. geometry.Vec2) makes the proto carry
-            # `import "platform/msgs/<p>/<p>.proto"`: stage those framework
-            # protos (+ std, the msgs base, for transitive imports) into the
-            # genrule, add a second -I at the framework proto root, and dep the
-            # cc_library on the platform_protos aggregate for the .pb.h.
-            import re as _re
-            _imports = _re.findall(r'^import "([^"]+)";',
-                                   Path(proto_path).read_text(), _re.M)
-            _plat = sorted({p.split("/")[2] for p in _imports
-                            if p.startswith("platform/msgs/")})
-            if _plat and "std" not in _plat:
-                _plat.append("std")            # msgs base — transitive import
-            _plat_srcs = "".join(
-                f'            "@pero_theia//platform/proto/platform/msgs/{p}:{p}_proto",\n'
-                f'            "@pero_theia//platform/proto/platform/msgs/{p}:{p}_options",\n'
-                for p in _plat)
-            if _plat:
-                _p0 = _plat[0]
-                # plain concatenation (no f-string): the emitted BUILD must
-                # carry awk '{print $1}' and ${p0%/...} braces verbatim.
-                _cmd = (
-                    '    cmd = "set -e;"\n'
-                    '        + " in_dir=$$(dirname $(location ' + _leaf + '.proto));"\n'
-                    '        + " out_dir=$$(dirname $(location ' + _leaf + '.pb.c));"\n'
-                    '        + " p0=$$(echo $(locations @pero_theia//platform/proto/platform/msgs/'
-                    + _p0 + ':' + _p0 + "_proto) | awk '{print $$1}');\"\n"
-                    '        + " theia_root=$${p0%/platform/msgs/'
-                    + _p0 + '/' + _p0 + '.proto};"\n'
-                    '        + " nanopb_generator -I $$in_dir -I $$theia_root -D $$out_dir '
-                    + _leaf + '.proto;",\n')
-                _deps = (
-                    f'    deps = [\n'
-                    f'        "@pero_theia//platform/runtime:runtime_proto_cc",\n'
-                    f'        # platform.msgs .pb.h for the embedded common types\n'
-                    f'        "@pero_theia//platform/proto:platform_protos",\n'
-                    f'    ],\n')
-            else:
-                _cmd = (
-                    f'    cmd = "set -e;"\n'
-                    f'        + " in_dir=$$(dirname $(location {_leaf}.proto));"\n'
-                    f'        + " out_dir=$$(dirname $(location {_leaf}.pb.c));"\n'
-                    f'        + " nanopb_generator -I $$in_dir -D $$out_dir {_leaf}.proto;",\n')
-                _deps = (
-                    f'    deps = ["@pero_theia//platform/runtime:runtime_proto_cc"],\n')
-            _pb_build = Path(proto_path).parent / "BUILD.bazel"
-            _pb_build.write_text(
-                f'# AUTO-GENERATED by `artheia gen-app --kind package`. Self-contained\n'
-                f'# nanopb proto for the {mv.proto_package} package — a consuming SWP\n'
-                f'# links //<this>:{_leaf}_proto directly (not the framework aggregate).\n'
-                f'load("@rules_cc//cc:defs.bzl", "cc_library")\n\n'
-                f'package(default_visibility = ["//visibility:public"])\n\n'
-                f'genrule(\n'
-                f'    name = "{_leaf}_pb",\n'
-                f'    srcs = ["{_leaf}.proto", "{_leaf}.options",\n'
-                f'{_plat_srcs}'
-                f'            "@theia_codegen//:nanopb_generator_src"],\n'
-                f'    outs = ["{_leaf}.pb.c", "{_leaf}.pb.h"],\n'
-                f'{_cmd}'
-                f'    local = True,\n'
-                f')\n\n'
-                f'cc_library(\n'
-                f'    name = "{_leaf}_proto",\n'
-                f'    srcs = ["{_leaf}.pb.c"],\n'
-                f'    hdrs = ["{_leaf}.pb.h"],\n'
-                f'    includes = ["{_up}"],\n'
-                f'    copts = ["-fPIC"],\n'
-                f'{_deps}'
-                f')\n')
-            results["wrote"].append(str(_pb_build))
+        # The packages it imports: this one's build names their protos, so they are
+        # written too. Not in the framework, where one aggregate has them all.
+        from . import proto_build
+        if not _proto_is_framework_aggregate:
+            _write_imported_protos(_parsed, Path(proto_out), results)
+
+        # A package owns its proto's BUILD. Elsewhere the workspace does (its aggregate
+        # //<proto-out>:platform_protos), unless it left it to us: then it has our header.
+        _build = Path(proto_path).parent / "BUILD.bazel"
+        if package_mode or (_build.is_file()
+                            and _build.read_text().startswith(proto_build.HEADER)):
+            _pb_build = proto_build.write(Path(proto_path), Path(proto_out))
+            if _pb_build is not None:
+                results["wrote"].append(str(_pb_build))
 
     return results

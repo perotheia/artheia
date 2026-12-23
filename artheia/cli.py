@@ -1363,6 +1363,8 @@ def _echo_gen_results(results: dict) -> None:
         click.echo(f"  overwrote:  {path}")
     for path in results.get("skipped-exists", []):
         click.echo(f"  skipped:    {path}  (exists; --force to overwrite)")
+    for note in results.get("note", []):
+        click.secho(f"  note:       {note}", fg="yellow", err=True)
 
 
 @main.command(
