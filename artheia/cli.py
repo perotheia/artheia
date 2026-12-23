@@ -1439,9 +1439,13 @@ def gen_fc_lib(art_file: str, out_dir: str | None, proto_out: str | None,
     if vendored:
         from .generators.lib_app import generate_lib
         # A vendored lib is a whole repo — default --out to the repo root.
-        results = generate_lib(art_file, out_dir or ".",
-                               proto_out=(proto_out or None),
-                               cxx_namespace=cxx_namespace, force=force)
+        try:
+            results = generate_lib(art_file, out_dir or ".",
+                                   proto_out=(proto_out or None),
+                                   cxx_namespace=cxx_namespace, force=force)
+        except ValueError as e:
+            click.secho(f"error: {e}", fg="red", err=True)
+            sys.exit(2)
     else:
         from .generators.fc_app import generate_fc
         # A package's proto defaults to the workspace `proto/` tree (its

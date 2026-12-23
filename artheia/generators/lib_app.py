@@ -28,6 +28,7 @@ service shipping its own ``.ipk`` cross-compiled from the host.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -74,8 +75,18 @@ def _nodes_instantiated_by_compositions(art_path: Path) -> set[str]:
 # <ws>/artheia/artheia/generators/lib_app.py, so:
 #   parents[2] = <ws>/artheia/            (artheia repo root)
 #   parents[3] = <ws>/                    (workspace root)
-_WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
-_RUNTIME_SRC = _WORKSPACE_ROOT / "platform" / "runtime"
+# That holds for Artheia as Theia's submodule. In a checkout of its own, or installed,
+# Theia is where $THEIA_ROOT says, or the directory `theia` beside artheia.
+def _workspace_root() -> Path:
+    above = Path(__file__).resolve().parents[3]
+    env = os.environ.get("THEIA_ROOT")
+    candidates = ([Path(env)] if env else []) + [above, above / "theia"]
+    for c in candidates:
+        if (c / "platform" / "runtime" / "include").is_dir():
+            return c
+    raise ValueError(
+        "--vendored copies Theia's platform/runtime, which is in none of: "
+        + ", ".join(map(str, candidates)) + ". Set THEIA_ROOT to a Theia checkout.")
 
 
 def _copy_runtime(dst: Path) -> list[str]:
@@ -91,9 +102,10 @@ def _copy_runtime(dst: Path) -> list[str]:
     """
     wrote: list[str] = []
 
+    root = _workspace_root()
     # platform/runtime/{include,src} → <dst>/runtime/{include,src}
     for sub in ("include", "src"):
-        src = _RUNTIME_SRC / sub
+        src = root / "platform" / "runtime" / sub
         if not src.is_dir():
             raise RuntimeError(
                 f"platform/runtime/{sub} not found at {src}; "
@@ -117,7 +129,7 @@ def _copy_runtime(dst: Path) -> list[str]:
     # so it is a LINK-time dep the app supplies (its RouDi/iceoryx libs),
     # NOT a compile-time one for the header. A lib with no RDS node still gets
     # them (harmless, unincluded) — cheaper than gating the copy.
-    rds_inc = _WORKSPACE_ROOT / "services" / "rds" / "include" / "ara" / "rds"
+    rds_inc = root / "services" / "rds" / "include" / "ara" / "rds"
     if rds_inc.is_dir():
         rds_target = dst / "include" / "ara" / "rds"
         rds_target.mkdir(parents=True, exist_ok=True)
@@ -177,8 +189,8 @@ def _nanopb_compile_runtime_proto(generated_dir: Path) -> list[str]:
     TraceControlPush control messages. Without the .pb.{c,h} present,
     nothing under runtime/src/ compiles.
     """
-    proto = _WORKSPACE_ROOT / "platform" / "runtime" / "proto" / "platform_runtime" / "runtime.proto"
-    proto_root = _WORKSPACE_ROOT / "platform" / "runtime" / "proto"
+    proto = _workspace_root() / "platform" / "runtime" / "proto" / "platform_runtime" / "runtime.proto"
+    proto_root = _workspace_root() / "platform" / "runtime" / "proto"
     return _nanopb_compile(generated_dir, proto, proto_root)
 
 
