@@ -99,7 +99,8 @@ class TraceRec:
 
 class TraceObserver:
     def __init__(self, ctx: ArtheiaContext, *,
-                 kind_filter: int = 0, node_filter: str = ""):
+                 kind_filter: int = 0, node_filter: str = "",
+                 sup_instance: "int | None" = None):
         self.ctx = ctx
         self.codec: Codec = ctx.codec
         # Filters are now CLIENT-SIDE (PG multicast is unfiltered — every joiner
@@ -112,7 +113,8 @@ class TraceObserver:
         # address is supervisor-allocated, not the probe's .art address. We
         # impersonate a log node purely to have a valid started probe.
         self._probe = ctx.probe("TraceStreamPump").start()
-        self._pg = PgProbe(self._probe, node_name="trace-observer")
+        self._pg = PgProbe(self._probe, node_name="trace-observer",
+                           sup_instance_=sup_instance)
         # NOTE: deliberately NOT arm_decode'd — the observer owns the RICH decode
         # (_decode also cracks the inner traced message from TraceRecord.payload),
         # so PgProbe hands us the RAW record bytes (_raw) and we decode here.

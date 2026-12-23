@@ -1,44 +1,34 @@
-"""LogObserver — subscribe to the log[logging] firehose, yield decoded log lines.
+"""LogObserver — follow the log[logging] firehose, yield decoded log lines.
 
 The LOG analogue of TraceObserver (observer.py). Where TraceObserver follows the
 dispatcher EXECUTION records, this follows the node LOG LINES that LogStreamPump
-tails off each node's sink and re-hoses. Same shape: bind a subscriber TIPC
-address, call LogDaemon.Subscribe, receive the LogRecords the pump fans out,
-each decoded (libprotobuf via the probe Codec) into a LogRec.
+tails off each node's sink and re-hoses. Same shape: join the LogRecord process
+group, receive the LogRecords the pump multicasts, each decoded (libprotobuf via the probe Codec) into a LogRec.
 
     from artheia.observer import LogObserver
     obs = LogObserver.from_log_art("services/log/system/log/component.art",
                                    proto_root="platform/proto")
-    obs.start()                       # bind + Subscribe (spins up the tailer)
+    obs.start()                       # join the group (spins up the tailer)
     for rec in obs.records(timeout=5):# stream decoded LogRecords
         print(rec.node, rec.level, rec.line)
-    obs.stop()                        # unsubscribe (winds the tailer down)
+    obs.stop()                        # leave (winds the tailer down)
 
 The adb-style <tag-glob>:<level> filter is applied subscriber-side by the caller
 (tdb/rtdb) — the hose stays dumb. This observer just decodes + yields.
 """
 from __future__ import annotations
 
-import os
 import queue
-import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, Optional
 
-from artheia.gen_server.probe import wire
 from artheia.gen_server.probe.codec import Codec
 from artheia.gen_server.probe.context import ArtheiaContext
-from artheia.gen_server.probe.transport import TipcClient, TipcServer
+from artheia.gen_server.probe.pg import PgProbe
 
 _LOG_PKG = "system.services.log"
 _RECORD = "system_services_log_LogRecord"
-_SUBSCRIBE = "system_services_log_LogSubscribeReq"
-
-# Observer subscriber service type for the LOG stream — distinct from the trace
-# observer's SUBSCRIBER_TYPE (0x8001001A) so the two streams don't collide on
-# one process. Distinct instance per observer (pid-derived).
-LOG_SUBSCRIBER_TYPE = 0x8001001B
 
 # LogLevel ordinals (system_services_log.LogLevel) ↔ single-letter codes, the
 # adb vocabulary the filter DSL uses. Index = ordinal.
@@ -77,24 +67,19 @@ class LogRec:
 
 class LogObserver:
     def __init__(self, ctx: ArtheiaContext, *,
-                 subscriber_type: int = LOG_SUBSCRIBER_TYPE,
-                 level_min: int = 0, tag_filter: str = ""):
+                 level_min: int = 0, tag_filter: str = "",
+                 sup_instance: "int | None" = None):
         self.ctx = ctx
         self.codec: Codec = ctx.codec
-        self._sub_type = subscriber_type
-        self._sub_instance = os.getpid() & 0xFFFF
+        # Client-side filters: the group is unfiltered, every member gets every line.
         self._level_min = level_min
         self._tag_filter = tag_filter
-
-        # LogDaemon endpoint + the Subscribe op resolved from the .art (generic).
-        self._ctl = ctx.ref("LogDaemon")
-        self._sub_op = self._ctl.find_op("Subscribe")
-
-        self._server: Optional[TipcServer] = None
+        # A started probe backs the PgProbe (its join CALL, its codec), as in
+        # TraceObserver. sup_instance: the supervisor (stack) to join through.
+        self._probe = ctx.probe("LogStreamPump").start()
+        self._pg = PgProbe(self._probe, node_name="log-observer",
+                           sup_instance_=sup_instance)
         self._q: "queue.Queue[LogRec]" = queue.Queue()
-        self._record_sid = wire.service_id(_RECORD)
-        self._corr = 0
-        self._lock = threading.Lock()
 
     @classmethod
     def from_log_art(cls, log_art: str | Path, *, proto_root: str | Path,
@@ -104,37 +89,17 @@ class LogObserver:
 
     # ---- lifecycle --------------------------------------------------------
     def start(self, timeout: float = 3.0) -> "LogObserver":
-        """Bind the subscriber socket, then Subscribe to LogDaemon."""
-        self._server = TipcServer(self._sub_type, self._sub_instance,
-                                  self._on_frame)
-        self._server.start()
-        if not self._subscribe(timeout):
-            self._server.stop()
-            raise ConnectionError("LogObserver: Subscribe to LogDaemon failed")
+        """Join the LogRecord group. The first member starts the pump's tailer."""
+        rep = self._pg.join(_RECORD, on_cast=self._on_rec)
+        if int(rep.get("status", 1)) != 0:
+            self._probe.stop()
+            raise ConnectionError(f"LogObserver: joining the LogRecord group failed ({rep})")
+        self._pg.start_keepalive(period_s=1.0)
         return self
 
-    def _subscribe(self, timeout: float) -> bool:
-        req = self.codec.encode(
-            _LOG_PKG, self._sub_op.request.proto_type,
-            sub_type=self._sub_type, sub_instance=self._sub_instance,
-            level_min=self._level_min, tag_filter=self._tag_filter)
-        ctl = TipcClient(self._ctl.tipc_type, self._ctl.tipc_instance)
-        if not ctl.connect():
-            return False
-        with self._lock:
-            self._corr = (self._corr + 1) & 0xFFFFFFFF
-            corr = self._corr
-        hdr = wire.Header(msg_type=wire.MSG_GEN_CALL, proto_len=len(req),
-                          service_id=self._sub_op.request.service_id,
-                          correlation_id=corr)
-        ctl.send(wire.frame(hdr, req))
-        reply = ctl.recv_reply(timeout=timeout)   # LogEmpty ack
-        ctl.close()
-        return reply is not None
-
     def stop(self) -> None:
-        if self._server:
-            self._server.stop()
+        self._pg.shutdown()       # leave: without members the pump stops tailing
+        self._probe.stop()
 
     def __enter__(self):
         return self.start()
@@ -142,12 +107,12 @@ class LogObserver:
     def __exit__(self, *exc):
         self.stop()
 
-    # ---- inbound fan-out (server loop thread) -----------------------------
-    def _on_frame(self, hdr: wire.Header, payload: bytes, _conn) -> None:
-        if hdr.service_id != self._record_sid:
-            return
-        rec = self._decode(payload)
-        if rec is not None:
+    # ---- inbound (PG recv thread) -----------------------------------------
+    def _on_rec(self, fields: dict) -> None:
+        raw = fields.get("_raw")
+        rec = self._decode(raw) if raw is not None else None
+        if (rec is not None and rec.level_ord >= self._level_min
+                and self._tag_filter in ("", rec.tag)):
             self._q.put(rec)
 
     def _decode(self, payload: bytes) -> Optional[LogRec]:

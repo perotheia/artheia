@@ -138,6 +138,13 @@ int main(int argc, char** argv) {
         // must keep beating (3s grace) or the watchdog evicts it; a
         // reporting=false node must NEVER start a publisher.
         auto hb = std::make_unique<::theia::runtime::HeartbeatPublisher>("{{ n.snake }}");
+{%- if not n.runnable and not n.prebuilt %}
+        // The beat also says how long the current handler has been running. With
+        // `handler_limit_ms` in this node's config section the supervisor restarts
+        // the process when one runs longer; without it (0) it only warns.
+        hb->watch_handler([&{{ n.snake }}] { return {{ n.snake }}.handler_busy_ms(); },
+            ::theia::runtime::get_config().node("{{ n.snake }}").u32("handler_limit_ms", 0));
+{%- endif %}
         if (hb->open()) { hb->start(1000); heartbeats.push_back(std::move(hb)); }
     }
     {% endfor %}
