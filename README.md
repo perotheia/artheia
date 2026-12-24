@@ -88,7 +88,7 @@ cluster Demo {
 artheia parse        system/system.art                 # resolve + validate the tree
 artheia check-addresses system/system.art              # assert TIPC addresses unique
 artheia gen-fc       <component>.art --out apps        # C++ FC/app (lib/main/impl); gen-fc-lib for a package
-artheia gen-proto    <component>.art --out platform/proto
+artheia proto emit   <component>.art --out platform/proto
 artheia gen-netgraph <component>.art --out netgraph.json
 artheia gen-manifest <component>.art manifest/app.py    # deploy manifest module
 ```
@@ -110,6 +110,10 @@ artheia/
   grammar/*.tx        textX grammar
   model/              name resolution + validators
   generators/         the gen-* code generators + Jinja2 templates
+  importers/          the DBC + FIBEX importers
+  manifest/           the manifest model (layer-merge algebra, DeploymentLayer)
+  observer/           TraceObserver / LogObserver: decoded trace + log records
+  gen_server/         Python-side gen_server tooling (the probe test harness)
   lsp/                the artheia-lsp language server (pygls)
   adapters/           the artheia-mcp server (FastMCP)
   cli.py              the `artheia` CLI (Click)
