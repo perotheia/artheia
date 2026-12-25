@@ -74,7 +74,7 @@ class _IfaceOp:
     rep_proto: Optional[str] = None
     # The .pb.h include coords (subpath + leaf) for the req/rep DEFINING package,
     # so Codecs.hh can #include the header for an op type IMPORTED from another
-    # package (e.g. vucm's ctl op takes per's GetConfigReq → needs per.pb.h). Empty
+    # package (e.g. a ctl op that takes per's GetConfigReq → needs per.pb.h). Empty
     # for a same-FC type (already covered by the FC's own <fc>.pb.h include).
     req_subpath: str = ""
     req_leaf: str = ""
@@ -317,9 +317,9 @@ class _NodeView:
                     # so it needs a RemoteCodec for both. Carry the proto
                     # subpath+leaf so Codecs.hh #includes the defining
                     # package's .pb.h — a client op on an IMPORTED iface
-                    # (vucm's to_per → per's PerClientIf) references per's
+                    # (a to_per → per's PerClientIf) references per's
                     # GetConfigReq etc.; without the include the codec decl
-                    # names an undeclared struct (the vucm build break).
+                    # names an undeclared struct.
                     if op.req_msg and (op.req_proto or op.req_msg) not in seen:
                         seen.add(op.req_proto or op.req_msg)
                         out.append(_DataEl(name=op.name, msg=op.req_msg,

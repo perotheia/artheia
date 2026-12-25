@@ -231,11 +231,11 @@ class MachineLayer(Identifiable):
     etcd: ConfigField = field(default_factory=lambda: Default(False))
     # This machine's DEPLOYMENT ROLE — the first-class master/zone distinction the
     # Distribution binds a board to. "central" = the master: full services set +
-    # etcd + the deployment-wide singletons (per/sm/phm/com/vucm) + the mender
+    # etcd + the deployment-wide singletons (per/sm/phm/com/ucm) + the mender
     # gateway/proxy. "zonal" = a zone-of-responsibility worker: the minimal set
-    # (ucm + shwa) + a mender agent that reaches the server via central's proxy.
+    # (shwa) + a mender agent that reaches the server via central's proxy.
     # colony keys provisioning off role (role==central → etcd/wifi/mender-gw;
-    # role==zonal → ucm/agent); the GS Distribution maps role→board ($name). This
+    # role==zonal → agent); the GS Distribution maps role→board ($name). This
     # REPLACES the single/split rig shapes — one rig declares the roles, the
     # Distribution's roles[] selects which materialize. Defaults to the machine
     # name so a legacy single-machine "central" rig is a master with no edit.
