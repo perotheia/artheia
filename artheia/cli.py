@@ -2385,7 +2385,8 @@ def serialize_manifest_cmd(
             if process_config_defaults:
                 merged_configs: dict = {}
                 merged_pkg = ""
-                for proc in m_procs:
+                # By name, so the file is the same at every run (the processes come in no fixed order).
+                for proc in sorted(m_procs, key=lambda p: p.name):
                     cd = process_config_defaults.get(proc.name) or {}
                     merged_pkg = merged_pkg or cd.get("package", "")
                     merged_configs.update(cd.get("configs", {}))
