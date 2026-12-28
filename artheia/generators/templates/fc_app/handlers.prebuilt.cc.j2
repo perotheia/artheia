@@ -70,17 +70,20 @@ void {{ n.name }}::do_start() {
     // with no GPS) stays UN-forked. do_loop then just idles — no execvp, no
     // restart churn. Per-machine gen-config flips it.
     auto cfg = ::theia::runtime::get_config().node({{ n.name }}::kNodeName);
+    // The binary: config key "{{ n.snake }}.path" (a package that ships its own
+    // build, e.g. /opt/theia/bin/...), else the .art path {{ n.path }}.
+    const std::string path = cfg.str("path", {{ n.name }}::kPath);
     if (!cfg.boolean("enabled", true)) {
-        log().info("[{{ n.snake }}] disabled (params.enabled=false) — not forking {{ n.path }}");
+        log().info("[{{ n.snake }}] disabled (params.enabled=false) — not forking " + path);
         child_pid_ = -1;
         return;
     }
 
-    // argv = kPath + the runtime `args` (config override, else the .art default),
+    // argv = path + the runtime `args` (config override, else the .art default),
     // whitespace-split into tokens. Built in the PARENT (heap) before fork; the
     // child only dup2's + execvp's the NUL-terminated vector.
     std::vector<std::string> arg_store;
-    arg_store.emplace_back({{ n.name }}::kPath);
+    arg_store.emplace_back(path);
     {
         std::string args = cfg.str("args", kDefaultArgs);
         std::istringstream iss(args);
@@ -126,7 +129,7 @@ void {{ n.name }}::do_start() {
     child_pid_ = pid;
     out_fd_    = out_pipe[0];
     err_fd_    = err_pipe[0];
-    log().info(std::string("[{{ n.snake }}] forked {{ n.path }} pid=") + std::to_string(pid));
+    log().info("[{{ n.snake }}] forked " + path + " pid=" + std::to_string(pid));
 }
 
 // Pump the child's stdout (→ info) + stderr (→ warn) into our logger until the
