@@ -862,6 +862,14 @@ def test_main_stops_the_timers_after_the_nodes(tmp_path):
         assert end.count("timers.stop();") == 1
 
 
+def test_main_ends_the_beats_after_the_nodes(tmp_path):
+    """A beat asks its node how long the handler runs, and the vector outlives the nodes. Not
+    sooner: the watchdog would end a process that takes long to stop."""
+    for end in _endings(tmp_path):
+        assert end.count("heartbeats.clear();") == 1
+    assert "heartbeats" not in _gen_main(_NOCONFLATE_ART)      # no node reports
+
+
 def test_serialize_manifest_emits_on_limit_and_memory(tmp_path, monkeypatch):
     """A group says what happens at its restart limit, a process how much memory it may use; a
     default is not written."""
