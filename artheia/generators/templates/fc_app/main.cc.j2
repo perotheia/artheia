@@ -345,5 +345,10 @@ int main(int argc, char** argv) {
     // watchdog hears of a process that takes long to stop.
     heartbeats.clear();
 {%- endif %}
+{%- if (model.nodes | selectattr("reporting") | list) and not (model.nodes | selectattr("reporting") | rejectattr("runnable") | list) %}
+    // Only runnables report. The mux calls into them on its own thread, so it ends before they
+    // are destroyed; but after their stop(), which may wait for a reply that the mux brings.
+    config_mux.stop();
+{%- endif %}
     return 0;
 }

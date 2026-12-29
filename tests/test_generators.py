@@ -870,6 +870,20 @@ def test_main_ends_the_beats_after_the_nodes(tmp_path):
     assert "heartbeats" not in _gen_main(_NOCONFLATE_ART)      # no node reports
 
 
+def test_main_stops_the_mux_before_it_returns():
+    """Also when only runnables report: the mux calls into them. There after their stop(), which
+    may wait for a reply that the mux brings."""
+    main_cc = _gen_main(_ENDING_ART)
+    assert main_cc.count("config_mux.stop();") == 1
+    assert main_cc.index("config_mux.stop();") < main_cc.index('.stop("signal");')
+    main_cc = _gen_main(_textwrap.dedent("""
+        package test.runnables
+        node runnable Loop { tipc type=0x8001cc03 instance=0  reporting = true }
+    """))
+    assert main_cc.count("config_mux.stop();") == 1
+    assert main_cc.rindex('.stop("signal");') < main_cc.index("config_mux.stop();") < main_cc.rindex("return 0;")
+
+
 def test_serialize_manifest_emits_on_limit_and_memory(tmp_path, monkeypatch):
     """A group says what happens at its restart limit, a process how much memory it may use; a
     default is not written."""
