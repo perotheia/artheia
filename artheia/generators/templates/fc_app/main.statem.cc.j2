@@ -245,5 +245,7 @@ int main(int argc, char** argv) {
 {% for n in model.instances %}
     {{ n.snake }}.stop("signal");
 {% endfor %}
+    // `timers` is destroyed after the nodes: a timer due in between would post to one that is gone.
+    timers.stop();
     return 0;
 }

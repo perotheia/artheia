@@ -830,6 +830,38 @@ def test_noconflate_port_omits_conflate_flag():
     assert "/*conflate=*/true" not in main_cc
 
 
+_ENDING_ART = _NOCONFLATE_ART + _textwrap.dedent("""
+    node atomic Other { tipc type=0x8001cc02 instance=0  requires_timers  reporting = true }
+    node runnable Loop { tipc type=0x8001cc03 instance=0 }
+""")
+_ENDING_STATEM_ART = _ENDING_ART + _textwrap.dedent("""
+    node atomic Fsm { tipc type=0x8001cc04 instance=0
+        statem { states [A, B]  initial A  data Corridor  on A: event Corridor → B } }
+""")
+
+
+def _gen_example(tmp_path):
+    from artheia.generators.fc_app import _build_model_view, _env
+    src = tmp_path / "m.art"
+    src.write_text(_ENDING_ART)
+    model = _build_model_view(src, cxx_namespace_override=None)
+    return _env().get_template("main.example.cc.j2").render(model=model, source_file="m.art")
+
+
+def _endings(tmp_path):
+    """What each kind of main() does from the last node's stop() to its return."""
+    for main_cc in (_gen_main(_ENDING_ART), _gen_main(_ENDING_STATEM_ART), _gen_example(tmp_path)):
+        yield main_cc[main_cc.rindex('.stop("signal");'):main_cc.rindex("return 0;")]
+
+
+def test_main_stops_the_timers_after_the_nodes(tmp_path):
+    """The timer service outlives the nodes, so it is stopped before they are destroyed: after the
+    last node's stop(), which may still wait for a timer, and before main() returns."""
+    assert "start_statem(" in _gen_main(_ENDING_STATEM_ART)
+    for end in _endings(tmp_path):
+        assert end.count("timers.stop();") == 1
+
+
 def test_serialize_manifest_emits_on_limit_and_memory(tmp_path, monkeypatch):
     """A group says what happens at its restart limit, a process how much memory it may use; a
     default is not written."""
