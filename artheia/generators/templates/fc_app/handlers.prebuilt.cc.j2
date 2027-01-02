@@ -22,6 +22,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -101,6 +102,7 @@ void {{ n.name }}::do_start() {
         return;
     }
 
+    const pid_t self = ::getpid();
     pid_t pid = ::fork();
     if (pid < 0) {
         log().error(std::string("[{{ n.snake }}] fork() failed: ") + std::strerror(errno));
@@ -109,7 +111,12 @@ void {{ n.name }}::do_start() {
         return;
     }
     if (pid == 0) {
-        // Child: wire stdout/stderr to the pipe write ends, close the rest, exec.
+        // Child: never outlive this process, however it ends: the next one
+        // starts its own copy. The forking thread is the worker's, which waits
+        // for the child before it returns.
+        ::prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
+        if (::getppid() != self) ::_exit(128);
+        // Wire stdout/stderr to the pipe write ends, close the rest, exec.
         ::dup2(out_pipe[1], STDOUT_FILENO);
         ::dup2(err_pipe[1], STDERR_FILENO);
         ::close(out_pipe[0]); ::close(out_pipe[1]);
